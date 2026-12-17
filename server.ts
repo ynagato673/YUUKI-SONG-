@@ -461,6 +461,42 @@ function getAuthenticatedUid(req: Request): string | null {
   return verifySessionToken(cookies[SESSION_COOKIE]);
 }
 
+function getAllowedCorsOrigins(req: Request): Set<string> {
+  const allowed = new Set<string>(['https://appassets.androidplatform.net']);
+  const appUrl = process.env.APP_URL?.trim();
+  if (appUrl) {
+    try {
+      allowed.add(new URL(appUrl).origin);
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
+  const host = ((req.headers['x-forwarded-host'] as string | undefined) || req.headers.host || '')
+    .split(',')[0]
+    .trim();
+  if (host) {
+    allowed.add(`https://${host}`);
+    allowed.add(`http://${host}`);
+  }
+  return allowed;
+}
+
+function applySocialCors(req: Request, res: Response, next: NextFunction): void {
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && getAllowedCorsOrigins(req).has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+  }
+  if (req.method === 'OPTIONS') {
+    res.sendStatus(204);
+    return;
+  }
+  next();
+}
+
 function verifyMutationOrigin(req: Request, res: Response, next: NextFunction): void {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
     next();
@@ -472,6 +508,10 @@ function verifyMutationOrigin(req: Request, res: Response, next: NextFunction): 
     return;
   }
   const origin = req.headers.origin;
+  if (origin === 'https://appassets.androidplatform.net') {
+    next();
+    return;
+  }
   const host = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
   if (origin && host) {
     try {
@@ -631,6 +671,8 @@ async function startServer(): Promise<void> {
 
   const app = express();
   app.set('trust proxy', 1);
+
+  app.use('/api/social', applySocialCors);
 
   // Raw audio upload endpoint MUST come before express.json()
   app.post(

@@ -19,6 +19,66 @@ interface UseSocialSyncOptions {
   onRemoteHostPlayback: (hostUid: string, snapshot: NowPlayingSnapshot | null) => void;
 }
 
+const SERVER_ORIGIN = (() => {
+  const raw = (import.meta.env.VITE_SERVER_ORIGIN as string | undefined)?.trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.origin;
+    }
+  } catch {
+    // Ignore invalid VITE_SERVER_ORIGIN
+  }
+  return '';
+})();
+
+function isAndroidLocalContainer(): boolean {
+  return typeof window !== 'undefined' && window.location.hostname === 'appassets.androidplatform.net';
+}
+
+function apiUrl(path: string): string {
+  if (!SERVER_ORIGIN || !path.startsWith('/')) return path;
+  return `${SERVER_ORIGIN}${path}`;
+}
+
+function resolveMediaUrl(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  if (SERVER_ORIGIN && url.startsWith('/api/social/shared-audio/')) {
+    return `${SERVER_ORIGIN}${url}`;
+  }
+  return url;
+}
+
+function normalizeNowPlaying(snapshot: NowPlayingSnapshot | null): NowPlayingSnapshot | null {
+  if (!snapshot) return null;
+  return {
+    ...snapshot,
+    sharedAudioUrl: resolveMediaUrl(snapshot.sharedAudioUrl),
+  };
+}
+
+function normalizeChatMessage(message: ChatMessage): ChatMessage {
+  if (!message.trackSnapshot) return message;
+  return {
+    ...message,
+    trackSnapshot: {
+      ...message.trackSnapshot,
+      sharedAudioUrl: resolveMediaUrl(message.trackSnapshot.sharedAudioUrl),
+    },
+  };
+}
+
+function getWsUrl(ticketParam: string): string {
+  if (SERVER_ORIGIN) {
+    const parsed = new URL(SERVER_ORIGIN);
+    const proto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${parsed.host}/ws${ticketParam}`;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws${ticketParam}`;
+}
+
 export function useSocialSync({ onRemoteHostPlayback }: UseSocialSyncOptions) {
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -64,6 +124,12 @@ export function useSocialSync({ onRemoteHostPlayback }: UseSocialSyncOptions) {
 
   const apiFetch = useCallback(
     async <T,>(url: string, init: RequestInit = {}): Promise<T> => {
+      if (isAndroidLocalContainer() && !SERVER_ORIGIN) {
+        throw new Error(
+          'Para usar Amigos y Chat desde la APK, configura la variable YUUKI_SERVER_URL en GitHub con la URL HTTPS de tu servidor Yuuki.'
+        );
+      }
+
       const headers = new Headers(init.headers || {});
       headers.set('X-Requested-With', 'YuukiSong');
       if (tokenRef.current) {
@@ -73,7 +139,7 @@ export function useSocialSync({ onRemoteHostPlayback }: UseSocialSyncOptions) {
         headers.set('Content-Type', 'application/json');
       }
 
-      const res = await fetch(url, {
+      const res = await fetch(apiUrl(url), {
         ...init,
         headers,
         credentials: 'include',
@@ -92,8 +158,16 @@ export function useSocialSync({ onRemoteHostPlayback }: UseSocialSyncOptions) {
     if (payload.token) {
       tokenRef.current = payload.token;
     }
-    setMe(payload.me);
-    setFriends(payload.friends);
+    setMe({
+      ...payload.me,
+      nowPlaying: normalizeNowPlaying(payload.me.nowPlaying),
+    });
+    setFriends(
+      payload.friends.map((friend) => ({
+        ...friend,
+        nowPlaying: normalizeNowPlaying(friend.nowPlaying),
+      }))
+    );
     setIncomingRequests(payload.incomingRequests);
     setOutgoingRequests(payload.outgoingRequests);
     setListeners(payload.listeners);
@@ -133,8 +207,7 @@ export function useSocialSync({ onRemoteHostPlayback }: UseSocialSyncOptions) {
 
     if (!meUidRef.current) return;
 
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws${ticketParam}`);
+    const ws = new WebSocket(getWsUrl(ticketParam));
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -173,7 +246,7 @@ export function useSocialSync({ onRemoteHostPlayback }: UseSocialSyncOptions) {
 
       if (event === 'friend:playback') {
         const uid = String(payload.uid || '');
-        const nowPlaying = (payload.nowPlaying as NowPlayingSnapshot | null) ?? null;
+        const nowPlaying = normalizeNowPlaying((payload.nowPlaying as NowPlayingSnapshot | null) ?? null);
         setFriends((prev) =>
           prev.map((f) => (f.uid === uid ? { ...f, nowPlaying } : f))
         );
@@ -186,13 +259,17 @@ export function useSocialSync({ onRemoteHostPlayback }: UseSocialSyncOptions) {
       if (event === 'friend:updated') {
         const updatedUser = payload.user as SocialUserPublic | undefined;
         if (!updatedUser) return;
+        const normalizedUpdatedUser: SocialUserPublic = {
+          ...updatedUser,
+          nowPlaying: normalizeNowPlaying(updatedUser.nowPlaying),
+        };
         setFriends((prev) =>
           prev.map((f) =>
-            f.uid === updatedUser.uid
+            f.uid === normalizedUpdatedUser.uid
               ? {
                   ...f,
-                  ...updatedUser,
-                  isListeningToMe: updatedUser.listeningHostUid === meUidRef.current,
+                  ...normalizedUpdatedUser,
+                  isListeningToMe: normalizedUpdatedUser.listeningHostUid === meUidRef.current,
                 }
               : f
           )
@@ -232,7 +309,7 @@ export function useSocialSync({ onRemoteHostPlayback }: UseSocialSyncOptions) {
 
       if (event === 'listen:host-state') {
         const hostUid = String(payload.hostUid || '');
-        const nowPlaying = (payload.nowPlaying as NowPlayingSnapshot | null) ?? null;
+        const nowPlaying = normalizeNowPlaying((payload.nowPlaying as NowPlayingSnapshot | null) ?? null);
         if (listeningHostRef.current === hostUid) {
           onRemoteHostPlaybackRef.current(hostUid, nowPlaying);
         }
@@ -241,16 +318,17 @@ export function useSocialSync({ onRemoteHostPlayback }: UseSocialSyncOptions) {
 
       if (event === 'listen:invited') {
         const fromUser = payload.fromUser as SocialUserPublic | undefined;
-        const message = payload.message as ChatMessage | undefined;
-        if (fromUser && message) {
-          setLiveInviteBanner({ fromUser, message });
+        const rawMessage = payload.message as ChatMessage | undefined;
+        if (fromUser && rawMessage) {
+          setLiveInviteBanner({ fromUser, message: normalizeChatMessage(rawMessage) });
         }
         return;
       }
 
       if (event === 'chat:message') {
-        const message = payload.message as ChatMessage | undefined;
-        if (!message) return;
+        const rawMessage = payload.message as ChatMessage | undefined;
+        if (!rawMessage) return;
+        const message = normalizeChatMessage(rawMessage);
         const myUid = meUidRef.current;
         const peerUid = message.senderUid === myUid ? message.recipientUid : message.senderUid;
 
@@ -311,6 +389,11 @@ export function useSocialSync({ onRemoteHostPlayback }: UseSocialSyncOptions) {
 
   // Initial session check
   useEffect(() => {
+    if (isAndroidLocalContainer() && !SERVER_ORIGIN) {
+      setAuthLoading(false);
+      return;
+    }
+
     let active = true;
     apiFetch<SocialBootstrapPayload & { token?: string }>('/api/social/me')
       .then((data) => {
@@ -504,7 +587,7 @@ export function useSocialSync({ onRemoteHostPlayback }: UseSocialSyncOptions) {
       );
       setMessagesByFriend((prev) => ({
         ...prev,
-        [friendUid]: data.messages,
+        [friendUid]: data.messages.map(normalizeChatMessage),
       }));
     },
     [apiFetch]
@@ -592,7 +675,10 @@ export function useSocialSync({ onRemoteHostPlayback }: UseSocialSyncOptions) {
         if (tokenRef.current) {
           headers.set('Authorization', `Bearer ${tokenRef.current}`);
         }
-        const res = await fetch('/api/social/shared-audio', {
+        if (isAndroidLocalContainer() && !SERVER_ORIGIN) {
+          return undefined;
+        }
+        const res = await fetch(apiUrl('/api/social/shared-audio'), {
           method: 'POST',
           headers,
           body: blob,

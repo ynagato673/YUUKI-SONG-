@@ -46,11 +46,29 @@ npm run build
 NODE_ENV=production npm start
 ```
 
+## Compilar APK de Android automáticamente en GitHub
+
+Este repositorio incluye el proyecto nativo Android en `android/` y el workflow `.github/workflows/android-apk.yml`, que compila toda la aplicación web dentro de un APK instalable cada vez que subes cambios a `main` o `master` (o al ejecutarlo manualmente):
+
+1. Sube este proyecto a tu repositorio en GitHub.
+2. En GitHub, entra a la pestaña **Actions**.
+3. Abre la ejecución **Build Android APK** (o pulsa **Run workflow**).
+4. Al terminar, baja hasta la sección **Artifacts** y descarga **`YuukiSong-APK`** (contiene `YuukiSong-Android.apk`).
+
+### Conectar Amigos y Chat en tiempo real dentro de la APK (opcional)
+
+- El reproductor, Liquid Glass, ecualizadores, biblioteca Sakura, vídeos de fondo y música local funcionan 100% sin servidor.
+- Si además quieres usar **Amigos, Chat y Escucha Juntos** desde el APK instalado en tu teléfono, despliega el servidor (`npm start`) y agrega una variable de repositorio en GitHub (**Settings → Secrets and variables → Actions → Variables**):
+  - Nombre: `YUUKI_SERVER_URL`
+  - Valor: la URL HTTPS de tu servidor (por ejemplo `https://tu-yuuki-song.onrender.com`)
+
 ## Variables de entorno
 
 - `PORT`: puerto HTTP/WebSocket (por defecto `3000`).
 - `APP_URL`: URL pública donde se despliega la aplicación.
+- `VITE_SERVER_ORIGIN`: URL opcional del servidor para compilaciones APK independientes.
 - `GEMINI_API_KEY`: clave opcional para funciones con Gemini API en servidor.
 - `SESSION_SECRET`: clave secreta opcional en producción para firmar cookies de sesión (si se omite, se genera una clave segura en memoria al iniciar).
 
 > Los datos locales de cuentas sociales, amistades y chats del servidor se guardan en `.yuuki-data/` (ignorado automáticamente por Git en `.gitignore`).
+
