@@ -48,11 +48,11 @@ NODE_ENV=production npm start
 
 ## Compilar APK de Android automáticamente en GitHub
 
-Este repositorio incluye el proyecto nativo Android en `android/` y el workflow `.github/workflows/android-apk.yml`, que compila toda la aplicación web dentro de un APK instalable cada vez que subes cambios a `main` o `master` (o al ejecutarlo manualmente):
+Este repositorio incluye el proyecto nativo Android en `android/` y el workflow `.github/workflows/ci.yml`, que compila toda la aplicación web dentro de un APK instalable cada vez que subes cambios a `main` o `master` (o al ejecutarlo manualmente):
 
 1. Sube este proyecto a tu repositorio en GitHub.
 2. En GitHub, entra a la pestaña **Actions**.
-3. Abre la ejecución **Build Android APK** (o pulsa **Run workflow**).
+3. Abre la ejecución más reciente de **Build Yuuki Song APK** (o pulsa **Run workflow**).
 4. Al terminar, baja hasta la sección **Artifacts** y descarga **`YuukiSong-APK`** (contiene `YuukiSong-Android.apk`).
 
 ### Conectar Amigos y Chat en tiempo real dentro de la APK (opcional)
